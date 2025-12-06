@@ -7,21 +7,33 @@ import { MatTableModule } from '@angular/material/table';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { MatSelectModule } from '@angular/material/select';
+import { FormsModule } from '@angular/forms';
 
-import { DeliveryService, type DeliveryAttempt, type DeliveryStats } from '../services/delivery.service';
+import { DeliveryService, type BatchResponse } from '../../../core/services/delivery.service';
+
+interface DeliveryAttemptDisplay {
+    invitationId: string;
+    qrToken: string;
+    status: string;
+    method: string;
+    attempts: number;
+}
 
 @Component({
     selector: 'app-delivery-panel',
     standalone: true,
     imports: [
         CommonModule,
+        FormsModule,
         MatDialogModule,
         MatButtonModule,
         MatIconModule,
         MatTableModule,
         MatProgressSpinnerModule,
         MatChipsModule,
-        MatTooltipModule
+        MatTooltipModule,
+        MatSelectModule
     ],
     templateUrl: './delivery-panel.html',
     styleUrl: './delivery-panel.scss'
@@ -29,9 +41,9 @@ import { DeliveryService, type DeliveryAttempt, type DeliveryStats } from '../se
 export class DeliveryPanel implements OnInit {
     loading = false;
     sending = false;
-    attempts: DeliveryAttempt[] = [];
-    stats: DeliveryStats | null = null;
-    displayedColumns: string[] = ['guestName', 'phone', 'channel', 'status', 'actions'];
+    lastBatchResponse: BatchResponse | null = null;
+    selectedMethod: 'SMS' | 'WHATSAPP' | 'EMAIL' = 'WHATSAPP'; // Default to WhatsApp (more economical)
+    displayedColumns: string[] = ['qrToken', 'method', 'status', 'attempts', 'actions'];
 
     constructor(
         @Inject(MAT_DIALOG_DATA) public data: { eventId: string; invitationIds: string[] },
@@ -40,44 +52,33 @@ export class DeliveryPanel implements OnInit {
     ) { }
 
     ngOnInit(): void {
-        this.loadDeliveryData();
+        // No need to load data initially, will load after sending
     }
 
-    loadDeliveryData(): void {
-        this.loading = true;
+    get stats() {
+        return this.lastBatchResponse?.stats || {
+            total: 0,
+            sent: 0,
+            failed: 0,
+            pending: 0
+        };
+    }
 
-        this.deliveryService.getDeliveryAttempts(this.data.eventId).subscribe({
-            next: (attempts) => {
-                this.attempts = attempts;
-                this.loading = false;
-            },
-            error: (err) => {
-                console.error('Error loading delivery attempts:', err);
-                this.loading = false;
-            }
-        });
-
-        this.deliveryService.getDeliveryStats(this.data.eventId).subscribe({
-            next: (stats) => {
-                this.stats = stats;
-            },
-            error: (err) => {
-                console.error('Error loading stats:', err);
-            }
-        });
+    get attempts(): DeliveryAttemptDisplay[] {
+        return this.lastBatchResponse?.invitations || [];
     }
 
     sendInvitations(): void {
         this.sending = true;
 
-        this.deliveryService.sendInvitations(this.data.eventId, {
+        this.deliveryService.sendBatch({
             invitationIds: this.data.invitationIds,
-            channel: 'BOTH'
+            method: this.selectedMethod
         }).subscribe({
             next: (response) => {
                 this.sending = false;
-                this.loadDeliveryData(); // Reload data
-                alert(`✅ ${response.message}`);
+                this.lastBatchResponse = response;
+                alert(`✅ ${response.message}\n\nEnviados: ${response.stats.sent}\nFallidos: ${response.stats.failed}`);
             },
             error: (err) => {
                 console.error('Error sending invitations:', err);
@@ -87,11 +88,12 @@ export class DeliveryPanel implements OnInit {
         });
     }
 
-    retryDelivery(attemptId: string): void {
-        this.deliveryService.retryDelivery(attemptId).subscribe({
-            next: () => {
-                this.loadDeliveryData();
-                alert('✅ Reintento exitoso');
+    retryDelivery(invitationId: string): void {
+        this.deliveryService.retryDelivery(invitationId).subscribe({
+            next: (response) => {
+                alert(`✅ ${response.message}\nEstado: ${response.status}\nMétodo: ${response.method}`);
+                // Refresh by sending again
+                this.sendInvitations();
             },
             error: (err) => {
                 console.error('Error retrying delivery:', err);
@@ -101,7 +103,7 @@ export class DeliveryPanel implements OnInit {
     }
 
     getStatusColor(status: string): string {
-        switch (status) {
+        switch (status.toUpperCase()) {
             case 'SENT': return 'success';
             case 'FAILED': return 'error';
             case 'PENDING': return 'warning';
@@ -110,11 +112,20 @@ export class DeliveryPanel implements OnInit {
     }
 
     getStatusIcon(status: string): string {
-        switch (status) {
+        switch (status.toUpperCase()) {
             case 'SENT': return 'check_circle';
             case 'FAILED': return 'error';
             case 'PENDING': return 'schedule';
             default: return 'help';
+        }
+    }
+
+    getMethodIcon(method: string): string {
+        switch (method.toUpperCase()) {
+            case 'SMS': return 'sms';
+            case 'WHATSAPP': return 'chat';
+            case 'EMAIL': return 'email';
+            default: return 'send';
         }
     }
 
